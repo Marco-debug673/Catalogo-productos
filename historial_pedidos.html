@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Historial de Pedidos - Mi Tienda Virtual</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.6/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+    <style>
+        .btn-anim:hover { transform: scale(1.03); transition: transform 0.3s ease; }
+    </style>
+</head>
+<body class="bg-info">
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow mb-4">
+        <div class="container">
+            <a class="navbar-brand text-primary fw-bold" href="index.html"><i class="bi bi-box-seam me-2"></i>Mi Tienda Virtual</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav ms-auto">
+                    <li class="nav-item"><a class="nav-link" href="index.html">Catálogo</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="#">Mis Pedidos</a></li>
+                    <li class="nav-item ms-lg-3">
+                        <a class="btn btn-warning btn-sm btn-anim px-3" href="carrito.html"><i class="bi bi-cart3"></i> Carrito <span id="cart-count" class="badge bg-danger rounded-pill">0</span></a>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container py-4">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h2 class="text-dark fw-bold mb-0">Historial de Pedidos y Compras</h2>
+            <button id="clear-history" class="btn btn-danger btn-sm rounded-pill btn-anim"><i class="bi bi-trash-fill me-1"></i> Limpiar Historial</button>
+        </div>
+        
+        <div class="card shadow border-0 rounded-4 overflow-hidden">
+            <div class="table-responsive">
+                <table class="table align-middle mb-0 bg-white">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>Folio</th>
+                            <th>Cliente</th>
+                            <th>Fecha</th>
+                            <th>Total</th>
+                            <th>Estatus</th>
+                            <th class="text-center">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="orders-list"></tbody>
+                </table>
+            </div>
+        </div>
+        <div id="no-orders" class="text-center py-5 d-none">
+            <h4 class="text-dark">No tienes pedidos registrados.</h4>
+        </div>
+    </div>
+
+    <!-- Modal para ver el Ticket -->
+    <div class="modal fade" id="ticketModal" tabindex="-1" aria-labelledby="ticketModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content rounded-4 border-0">
+                <div class="modal-header bg-dark text-white border-0">
+                    <h5 class="modal-title fw-bold" id="ticketModalLabel"><i class="bi bi-receipt me-2"></i>Detalle del Ticket</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body bg-light" id="modal-ticket-body">
+                    <!-- El contenido del ticket se inyectará aquí -->
+                </div>
+                <div class="modal-footer border-0">
+                    <button type="button" class="btn btn-outline-dark rounded-pill" data-bs-dismiss="modal">Cerrar</button>
+                    <button type="button" id="download-ticket-btn" class="btn btn-primary rounded-pill btn-anim">
+                        <i class="bi bi-download me-1"></i> Descargar PDF
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.6/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-analytics.js";
+        import { getFirestore, collection, onSnapshot, doc, updateDoc, deleteDoc, query, orderBy, getDocs } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+        import { firebaseConfig } from "./firebase-config.js";
+
+        const app = initializeApp(firebaseConfig);
+        const analytics = getAnalytics(app);
+        // Conectamos a la base de datos específica con ID 'productos'
+        const db = getFirestore(app, "(default)");
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const ordersList = document.getElementById('orders-list');
+            const noOrders = document.getElementById('no-orders');
+            const cartCountBadge = document.getElementById('cart-count');
+
+            onSnapshot(collection(db, "cart"), (snapshot) => {
+                let totalCount = 0;
+                snapshot.forEach(doc => {
+                    const qty = Number(doc.data().quantity);
+                    totalCount += isNaN(qty) ? 0 : qty;
+                });
+                cartCountBadge.textContent = totalCount;
+            }, (error) => {
+                console.error("Error en badge (historial):", error);
+            });
+
+            let currentOrders = [];
+
+            const q = query(collection(db, "orders"), orderBy("id", "desc"));
+            onSnapshot(q, (snapshot) => {
+                currentOrders = [];
+                snapshot.forEach(d => currentOrders.push({ firestoreId: d.id, ...d.data() }));
+                ordersList.innerHTML = '';
+                
+                if (snapshot.metadata.fromCache && currentOrders.length > 0) {
+                    console.log("Mostrando datos de caché...");
+                }
+
+                if (currentOrders.length === 0) {
+                    noOrders.classList.remove('d-none');
+                    return;
+                }
+                noOrders.classList.add('d-none');
+                currentOrders.forEach((order) => {
+                    const statusClass = order.status === 'Pedido' ? 'bg-warning text-dark' : 'bg-success';
+                    ordersList.innerHTML += `
+                        <tr>
+                            <td><span class="fw-bold">#${order.id}</span></td>
+                            <td>${order.customer}</td>
+                            <td class="small">${order.date}</td>
+                            <td class="fw-bold">$${order.total.toFixed(2)}</td>
+                            <td><span class="badge ${statusClass}">${order.status}</span></td>
+                            <td class="text-center">
+                                <div class="btn-group gap-2">
+                                    ${order.status === 'Pedido' ? 
+                                        `<button class="btn btn-sm btn-primary rounded-pill btn-anim" onclick="finalizePurchase('${order.firestoreId}')">Comprar</button>` : ''}
+                                    <button class="btn btn-sm btn-dark rounded-pill btn-anim" onclick="showTicketModal('${order.firestoreId}')">Ver Ticket</button>
+                                    <button class="btn btn-sm btn-outline-danger rounded-pill btn-anim" onclick="deleteOrder('${order.firestoreId}')"><i class="bi bi-trash"></i></button>
+                                </div>
+                            </td>
+                        </tr>`;
+                });
+            }, (error) => {
+                console.error("Error en historial:", error);
+                if (error.code === 'not-found') {
+                    Swal.fire('Configuración pendiente', 'Crea la base de datos "(default)" en la consola de Firebase.', 'warning');
+                }
+            });
+
+            window.finalizePurchase = (firestoreId) => {
+                Swal.fire({
+                    title: '¿Confirmar Compra?',
+                    text: "El estatus del pedido cambiará a 'Comprado'.",
+                    icon: 'info',
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, Comprar'
+                }).then(async (result) => {
+                    if (result.isConfirmed) {
+                        await updateDoc(doc(db, "orders", firestoreId), { status: 'Comprado' });
+                        Swal.fire('¡Éxito!', 'Compra finalizada correctamente.', 'success');
+                    }
+                });
+            };
+
+            window.showTicketModal = (firestoreId) => {
+                const order = currentOrders.find(o => o.firestoreId === firestoreId);
+                if (!order) return;
+
+                const modalBody = document.getElementById('modal-ticket-body');
+                
+                let itemsHtml = order.items.map(item => {
+                    const price = parseFloat(item.price.replace('$', ''));
+                    return `
+                        <tr>
+                            <td>${item.name}</td>
+                            <td class="text-center">${item.quantity}</td>
+                            <td class="text-end">${item.price}</td>
+                            <td class="text-end fw-bold">$${(price * item.quantity).toFixed(2)}</td>
+                        </tr>
+                    `;
+                }).join('');
+
+                modalBody.innerHTML = `
+                    <div class="card border-0 shadow-sm rounded-4 p-4">
+                        <div class="d-flex justify-content-between align-items-start mb-4">
+                            <div>
+                                <h4 class="fw-bold text-primary mb-1">Mi Tienda Virtual</h4>
+                                <p class="text-muted small mb-0">Folio: <span class="text-dark fw-bold">#${order.id}</span></p>
+                            </div>
+                            <div class="text-end">
+                                <span class="badge ${order.status === 'Pedido' ? 'bg-warning text-dark' : 'bg-success'} mb-2">${order.status}</span>
+                                <p class="small text-muted mb-0">${order.date}</p>
+                            </div>
+                        </div>
+                        <div class="mb-4">
+                            <p class="mb-1 text-muted small text-uppercase fw-bold">Cliente</p>
+                            <h5 class="fw-bold">${order.customer}</h5>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-hover">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Producto</th>
+                                        <th class="text-center">Cant.</th>
+                                        <th class="text-end">Precio</th>
+                                        <th class="text-end">Subtotal</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${itemsHtml}
+                                </tbody>
+                                <tfoot>
+                                    <tr class="table-warning border-top-0">
+                                        <td colspan="3" class="text-end fw-bold">TOTAL A PAGAR:</td>
+                                        <td class="text-end fw-bold fs-5">$${order.total.toFixed(2)}</td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </div>
+                `;
+
+                const ticketModal = new bootstrap.Modal(document.getElementById('ticketModal'));
+                ticketModal.show();
+
+                document.getElementById('download-ticket-btn').onclick = () => generateTicket(firestoreId);
+            };
+
+            window.deleteOrder = (firestoreId) => {
+                Swal.fire({
+                    title: '¿Eliminar registro?',
+                    text: "Esta acción no se puede deshacer.",
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonColor: '#d33',
+                    confirmButtonText: 'Sí, eliminar',
+                    cancelButtonText: 'Cancelar'
+                }).then(async (result) => {
+                    if (result.isConfirmed) {
+                        await deleteDoc(doc(db, "orders", firestoreId));
+                        Swal.fire('Eliminado', 'El registro ha sido borrado.', 'success');
+                    }
+                });
+            };
+
+            document.getElementById('clear-history').addEventListener('click', async () => {
+                Swal.fire({
+                    title: '¿Limpiar todo el historial?',
+                    text: "Se borrarán todos los pedidos y compras guardados.",
+                    icon: 'error',
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, borrar todo'
+                }).then(async (result) => {
+                    if (result.isConfirmed) {
+                        const querySnapshot = await getDocs(collection(db, "orders"));
+                        const deletePromises = querySnapshot.docs.map(d => deleteDoc(d.ref));
+                        await Promise.all(deletePromises);
+                        Swal.fire('Historial Limpio', '', 'success');
+                    }
+                });
+            });
+
+            window.generateTicket = (firestoreId) => {
+                const order = currentOrders.find(o => o.firestoreId === firestoreId);
+                if (!order) return;
+
+                const { jsPDF } = window.jspdf;
+                const doc = new jsPDF();
+
+                // Encabezado Profesional
+                doc.setFillColor(13, 110, 253);
+                doc.roundedRect(10, 10, 20, 20, 3, 3, 'F');
+                doc.setTextColor(255, 255, 255);
+                doc.setFontSize(14);
+                doc.text("TV", 14, 23);
+
+                doc.setTextColor(33, 37, 41);
+                doc.setFontSize(22);
+                doc.setFont("helvetica", "bold");
+                doc.text("Mi Tienda Virtual", 35, 20);
+
+                doc.setFontSize(10);
+                doc.setFont("helvetica", "normal");
+                doc.text(`Cliente: ${order.customer}`, 35, 27);
+                doc.text(`Fecha: ${order.date}`, 35, 32);
+                doc.text(`Folio: #${order.id}`, 150, 27);
+                doc.text(`Estatus: ${order.status}`, 150, 32);
+
+                // Tabla de productos
+                const tableBody = order.items.map((item, i) => {
+                    const price = parseFloat(item.price.replace('$', ''));
+                    return [
+                        i + 1,
+                        item.name,
+                        item.quantity,
+                        item.price,
+                        `$${(price * item.quantity).toFixed(2)}`
+                    ];
+                });
+
+                doc.autoTable({
+                    startY: 40,
+                    head: [['#', 'Producto', 'Cant.', 'Precio Unit.', 'Subtotal']],
+                    body: tableBody,
+                    theme: 'striped',
+                    headStyles: { fillColor: [33, 37, 41], textColor: [255, 255, 255] },
+                    foot: [['', '', '', 'TOTAL:', `$${order.total.toFixed(2)}`]],
+                    footStyles: { fillColor: [255, 193, 7], textColor: [0, 0, 0], fontStyle: 'bold' },
+                    columnStyles: {
+                        2: { halign: 'center' },
+                        3: { halign: 'right' },
+                        4: { halign: 'right' }
+                    }
+                });
+
+                doc.save(`Ticket_Pedido_${order.id}.pdf`);
+            };
+        });
+    </script>
+</body>
+</html>
